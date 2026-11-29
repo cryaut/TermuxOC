@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-  printf '%s\n' 'Uso: oc-termux doctor --json | project NOMBRE | open --workspace RUTA | export PROYECTO ARCHIVO | serve PROYECTO [PUERTO] | pkg PAQUETE... | update | rollback | uninstall'
+  printf '%s\n' 'Uso: oc-termux doctor --json | project NOMBRE | open --workspace RUTA | export PROYECTO ARCHIVO | serve PROYECTO [PUERTO] | pkg PAQUETE... | trust-updates CLAVE_PUBLICA HUELLA | github-token ARCHIVO | update | rollback | uninstall'
 }
 
 script=${BASH_SOURCE[0]}
@@ -98,16 +98,31 @@ case ${1-} in
         ;;
     esac
     ;;
+  trust-updates|github-token)
+    if [[ ( $1 == trust-updates && $# != 3 ) || ( $1 == github-token && $# != 2 ) ]]; then
+      usage >&2; exit 2
+    fi
+    oc_probe_platform
+    if ! oc_local_installed; then
+      printf '%s\n' 'Primero instala TermuxOC con bash install.sh --local.' >&2
+      exit 4
+    fi
+    if [[ $1 == trust-updates ]]; then
+      oc_update_trust "$2" "$3"
+    else
+      oc_update_token "$2"
+    fi
+    ;;
   update|rollback|uninstall)
     if [[ $# != 1 ]]; then usage >&2; exit 2; fi
     oc_probe_platform
     if oc_local_installed; then
-      if [[ $1 == uninstall ]]; then
-        oc_local_uninstall
-        exit $?
-      fi
-      printf '%s\n' 'Instalación local: para actualizar ejecuta oc-termux uninstall y luego bash install.sh --local.' >&2
-      exit 2
+      case $1 in
+        update) oc_update_apply ;;
+        rollback) oc_update_rollback ;;
+        uninstall) oc_local_uninstall ;;
+      esac
+      exit $?
     fi
     if [[ $oc_profile != OK ]]; then printf '%s\n' "$oc_profile" >&2; exit 3; fi
     # The lifecycle runs on Node.js, which is only required after dependencies are installed.

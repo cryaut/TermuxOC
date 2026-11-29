@@ -73,13 +73,23 @@ Antes de usarlo necesitas un proveedor de IA. Configúralo dentro de OpenCode co
 - `oc-termux serve mi-proyecto` requiere `salida/web/index.html`. Abre la URL que imprime, que solo escucha en el propio teléfono y tiene una ruta aleatoria por sesión. Usa rutas relativas para los recursos. Pulsa Ctrl+C para cerrar la vista previa.
 - `oc-termux pkg python3-numpy` muestra el plan de Debian y pide confirmación antes de instalar en el contenedor. Rechaza planes que quitan paquetes.
 
-## 5. Quitar
+## 5. Actualizar desde GitHub
+
+La primera vez, instala TermuxOC desde una copia revisada que incluya el comando `trust-updates`. Si venías del ZIP anterior, respalda lo que guardaste dentro de Debian y usa `oc-termux uninstall` antes de esa única reinstalación. El comando conserva los proyectos y el estado en Termux. Cuando el mantenedor publique una etiqueta firmada, instala `git`, `openssh` y `util-linux` en Termux y registra una vez la clave pública con la huella que confirmaste por un canal independiente. [Activación y autenticación](13-FIRMAR-RELEASES.md)
+
+```sh
+oc-termux update
+```
+
+El comando pide permiso después de verificar la firma. Prueba la versión nueva en otro contenedor y conserva la anterior para `oc-termux rollback`. Las versiones conservadas ocupan espacio. Los paquetes de Debian que añadiste con `oc-termux pkg` pertenecen al contenedor en el que los instalaste. Tus proyectos y el estado de OpenCode se comparten entre versiones con el mismo formato de estado.
+
+## 6. Quitar
 
 ```sh
 oc-termux uninstall
 ```
 
-Quita el contenedor, el comando y la copia de la aplicación. Conserva tus proyectos y el estado de OpenCode.
+Quita los contenedores instalados, el comando, las copias de la aplicación y la credencial de descarga de GitHub, si existe. Conserva tus proyectos, el estado de OpenCode, la clave pública fijada y el número de la última revisión aceptada.
 
 ## Qué puede salir mal en un teléfono real
 
