@@ -1,0 +1,122 @@
+#!/data/data/com.termux/files/usr/bin/bash
+set -euo pipefail
+
+usage() {
+  printf '%s\n' 'Uso: oc-termux doctor --json | project NOMBRE | open --workspace RUTA | export PROYECTO ARCHIVO | serve PROYECTO [PUERTO] | pkg PAQUETE... | update | rollback | uninstall'
+}
+
+script=${BASH_SOURCE[0]}
+parent=.
+if [[ $script == */* ]]; then parent=${script%/*}; fi
+dir=$(CDPATH= cd -- "$parent" && pwd -P)
+# shellcheck source=install/platform.sh
+source "$dir/../install/platform.sh"
+# shellcheck source=launcher/workspace.sh
+source "$dir/workspace.sh"
+# shellcheck source=install/local.sh
+source "$dir/../install/local.sh"
+
+json_number() {
+  if [[ $1 =~ ^(0|[1-9][0-9]*)$ ]]; then printf '%s' "$1"; else printf 'null'; fi
+}
+
+json_arch() {
+  case $1 in
+    aarch64|arm64-v8a|x86_64|arm|armv7l|armeabi-v7a|i686|x86) printf '"%s"' "$1" ;;
+    *) printf 'null' ;;
+  esac
+}
+
+case ${1-} in
+  -h|--help) usage; exit 0 ;;
+  doctor)
+    if [[ $# != 2 || $2 != --json ]]; then usage >&2; exit 2; fi
+    oc_probe_platform
+    distribution=BLOCKED
+    if oc_local_installed; then distribution=LOCAL; fi
+    printf '{"platform":"%s","reason":"%s","apkChannel":"%s","api":%s,"pageBytes":%s,' \
+      "$oc_host" "$oc_profile" "$oc_origin" "$(json_number "${oc_api-}")" "$(json_number "${oc_page_size-}")"
+    printf '"abi":{"kernel":%s,"android":%s,"packages":%s,"process":%s},"distribution":"%s"}\n' \
+      "$(json_arch "${oc_kernel-}")" "$(json_arch "${oc_android_abi-}")" \
+      "$(json_arch "${oc_packages-}")" "$(json_arch "${oc_process-}")" "$distribution"
+    ;;
+  project)
+    if [[ $# != 2 ]]; then usage >&2; exit 2; fi
+    oc_probe_platform
+    if [[ $oc_host != android || $oc_profile == ERR_UID || $oc_profile == ERR_PATHS || -z $oc_home ]]; then
+      printf '%s\n' "$oc_profile" >&2
+      exit 3
+    fi
+    if ! oc_workspace_create "$2" "$oc_home" "$oc_prefix/bin/stat"; then
+      printf '%s\n' "$oc_workspace_reason" >&2
+      exit 5
+    fi
+    printf '%s\n' "$oc_workspace_path"
+    ;;
+  open)
+    if [[ $# != 3 || $2 != --workspace || -z $3 ]]; then usage >&2; exit 2; fi
+    oc_probe_platform
+    if oc_local_installed; then
+      # oc_local_open replaces this process with PRoot-Distro on success.
+      oc_local_open "$3"
+      exit $?
+    fi
+    if [[ $oc_profile != OK ]]; then printf '%s\n' "$oc_profile" >&2; exit 3; fi
+    if ! oc_workspace_snapshot "$3" "$oc_home" "$oc_prefix/bin/stat" ||
+      ! oc_workspace_revalidate "$3" "$oc_home" "$oc_prefix/bin/stat" "$oc_workspace_identity"; then
+      printf '%s\n' "$oc_workspace_reason" >&2
+      exit 5
+    fi
+    if ! command -v node >/dev/null 2>&1; then
+      printf '%s\n' 'BLOCKED: falta Node.js y la distribución no está habilitada.' >&2
+      exit 4
+    fi
+    exec node "$dir/../install/lifecycle-cli.mjs" open "$oc_workspace_path"
+    ;;
+  export|serve|pkg)
+    oc_probe_platform
+    if ! oc_local_installed; then
+      printf '%s\n' 'Este comando necesita la instalación local: bash install.sh --local' >&2
+      exit 4
+    fi
+    case $1 in
+      export)
+        if [[ $# != 3 ]]; then usage >&2; exit 2; fi
+        oc_local_export "$2" "$3"
+        exit $?
+        ;;
+      serve)
+        if [[ $# != 2 && $# != 3 ]]; then usage >&2; exit 2; fi
+        oc_local_serve "$2" "${3-8000}"
+        exit $?
+        ;;
+      pkg)
+        if [[ $# -lt 2 ]]; then usage >&2; exit 2; fi
+        shift
+        oc_local_pkg no "$@"
+        exit $?
+        ;;
+    esac
+    ;;
+  update|rollback|uninstall)
+    if [[ $# != 1 ]]; then usage >&2; exit 2; fi
+    oc_probe_platform
+    if oc_local_installed; then
+      if [[ $1 == uninstall ]]; then
+        oc_local_uninstall
+        exit $?
+      fi
+      printf '%s\n' 'Instalación local: para actualizar ejecuta oc-termux uninstall y luego bash install.sh --local.' >&2
+      exit 2
+    fi
+    if [[ $oc_profile != OK ]]; then printf '%s\n' "$oc_profile" >&2; exit 3; fi
+    # The lifecycle runs on Node.js, which is only required after dependencies are installed.
+    # The shipped entry has no distribution key or backend, so it exits 4 without touching disk.
+    if ! command -v node >/dev/null 2>&1; then
+      printf '%s\n' 'BLOCKED: falta Node.js y la distribución no está habilitada.' >&2
+      exit 4
+    fi
+    exec node "$dir/../install/lifecycle-cli.mjs" "$1"
+    ;;
+  *) usage >&2; exit 2 ;;
+esac

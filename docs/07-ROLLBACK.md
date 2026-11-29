@@ -1,0 +1,28 @@
+# Rollback, recuperación y desinstalación
+
+## Diseño transaccional
+
+Propuesta de raíz privada `$HOME/.local/share/oc-termux` con modo 0700. Usa `slots/<id>`, `staging/<id>`, `state/<generación>` y un archivo `current.json` que registra los slots activo y anterior con sus generaciones, manifest y hash. Contenedor Debian con nombre versionado propiedad del instalador. Prueba colisiones contra registros y slots reales de PRoot. No reutilices distros que el usuario ya administra. El ID deriva del manifest válido y un nonce usado con rutas verificadas. Un lanzador estable se instala solo en ruta propia y comprueba la validez del registro. El uso de `$PREFIX/bin/oc-termux` es optativo y necesita verificar que la ruta esté libre o pertenezca al instalador. Alternativa: ruta privada explícita sin editar archivos de inicio.
+
+1. Adquiere lock exclusivo en un archivo privado para mutaciones. El arranque toma un lock de sesión compartido y lo conserva o usa un protocolo equivalente que impida borrar un slot en uso. No hagas esperas ilimitadas. Con `flock`, la presencia de un archivo no prueba que haya un lock activo. Valida disponibilidad en Termux y compatibilidad con proceso hijo.
+2. Verifica ownership, colisiones, dependencias, espacio y manifiesto. Crea staging privado único en el mismo sistema de archivos del registro. Descarga y verifica firma/hash. Instala el candidato con identificador nuevo y realiza pruebas de salud sobre el candidato, con HOME/XDG de prueba y sin leer credenciales reales.
+3. Mueve recursos ya verificados a su slot, registra estado anterior y nuevo. Si un nuevo esquema de datos impide rollback directo, inicia estado nuevo independiente. Pide configuración de credenciales para esa generación cuando corresponda, sin copiarlas automáticamente. Cuando haya migración autorizada, usa copia privada consistente con la aplicación detenida y conserva la anterior. Con OpenCode v1/v2, conservar estados independientes es el diseño de partida.
+4. Escribe el registro temporal, sincroniza datos y directorio según soporte y renombra atómicamente el registro. Comprueba que el arranque al leer el registro resuelve un slot válido. Deja el slot anterior íntegro. Si el desgaste o el FS impide la durabilidad requerida, conserva el modo de fallo observado y no asegures resistencia a apagones antes de medir.
+5. Instala la entrada estable sin reemplazar entradas ajenas. Si un corte en la primera instalación deja un slot válido sin entrada, repetir bootstrap debe recuperar la entrada sin descargar o modificar paquetes de nuevo si las dependencias están presentes. Si deja entrada sin registro válido, `doctor` debe informar el estado y sugerir reintentar bootstrap. El instalador registra recursos oficiales instalados para diagnóstico y los mantiene al desinstalar.
+6. La limpieza normal se limita a staging huérfano propio probado con lock, identidad y ruta físicamente dentro de la raíz. Evita recompensar el error borrando el último slot funcional. Los registros del gestor, caches, proyectos y credenciales permanecen salvo operación separada y aprobada.
+
+## Incidentes y respuesta
+
+| Incidente | Acción esperada | Verificación |
+|---|---|---|
+| Salida no cero antes del commit | Recuperar sesión previa del registro y conservar el candidato como diagnóstico o staging propio acotado. | Activo idéntico y proyecto intacto. |
+| Android detiene el proceso después del commit | Al siguiente arranque validar registro y reparar entrada estable si falta. Conservar ambos slots. Si nuevo activo falla, ofrecer rollback explícito. | Registro actual o anterior completo, sin mezclar claves de versiones. |
+| Actualización rompe TUI, shell o proveedor | Cerrar sesiones y ejecutar `oc-termux rollback`. Antes de activar, verificar firma/metadatos persistidos, hashes y smoke del slot anterior. | Versión, estado compatible y hashes correctos en `doctor`. |
+| Slot previo inválido o revocado | Informar qué verificación falló. Mantener activo si aún es válido y preservar estado. Restaurar desde candidato oficial fijo mediante flujo normal verificado y autorizado. | No se activa un digest revocado. |
+| Registro corrupto | El lanzador se detiene. Recuperación explícita escoge entre slots verificados, con ownership y respaldo del registro dañado. No adivina por fecha de modificación. | Archivo corrupto preservado para diagnóstico, opción seleccionada verificable. |
+| Desinstalación normal | Retirar exclusivamente lanzador y puntero activos propios. Presentar destino de estados y slots retenidos. | Proyectos, Termux, caches compartidas y configuraciones ajenas conservados. |
+| Purga opcional de una versión | Previsualizar identificadores, rutas y bytes; exigir confirmación puntual. Descarta solo recursos propios, nunca la única versión funcional en una instalación activa. | Se conserva todo recurso externo y el perfil activo pasa smoke. |
+
+La recuperación depende del soporte real de bloqueo, rename y durabilidad del FS privado. Un acto del gestor de paquetes compartido tiene su propia semántica y registros. El rollback del instalador cambia sus slots y estado. Toda reparación del gestor de paquetes requiere diagnóstico y acción separada.
+
+El [registro local](../install/registry.sh) ya comprobó estas transiciones con slots sintéticos en el almacenamiento privado de Termux x86_64. Acepta un verificador de slot antes de cambiar el puntero. La importación de OCI, las firmas de distribución y las pruebas de interrupción con el backend real siguen pendientes. El [ciclo local](10-CICLO-LOCAL.md) añade la verificación de manifiesto firmado y las operaciones sobre este registro con un backend falso. [Resultado del emulador](../evidencia/ANDROID-AVD.md)

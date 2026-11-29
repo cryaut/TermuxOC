@@ -1,0 +1,83 @@
+name: OpenCode en Linux ARM64
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Descargar y comprobar los bytes de la etiqueta fija
+        shell: bash
+        run: |
+          mkdir "$RUNNER_TEMP/evidencia"
+          node tools/verify-upstream.mjs "$RUNNER_TEMP/upstream" | tee "$RUNNER_TEMP/evidencia/upstream.json"
+      - name: Verificar la procedencia de GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          candidate=manifests/upstream-v2.4.2.json
+          repo=$(jq -er .repository "$candidate")
+          tag=$(jq -er .tag "$candidate")
+          commit=$(jq -er .commit "$candidate")
+          asset=$(jq -er .asset.name "$candidate")
+          ref="refs/tags/$tag"
+          refs=$(git ls-remote --exit-code "https://github.com/$repo.git" "$ref" "$ref^{}")
+          resolved=$(awk -v ref="$ref" '$2 == ref { direct=$1 } $2 == ref "^{}" { peeled=$1 } END { print (peeled ? peeled : direct) }' <<< "$refs")
+          [[ $resolved == "$commit" ]]
+          gh --version | tee "$RUNNER_TEMP/evidencia/gh.txt"
+          gh release verify "$tag" --repo "$repo" --format json > "$RUNNER_TEMP/evidencia/attestation.json"
+          gh release verify-asset "$tag" "$RUNNER_TEMP/upstream/$asset" --repo "$repo" | tee "$RUNNER_TEMP/evidencia/verify-asset.txt"
+      - name: Inspeccionar ELF y probar la CLI en Debian ARM64
+        shell: bash
+        run: |
+          [[ $(uname -m) == aarch64 ]]
+          candidate=manifests/upstream-v2.4.2.json
+          image=$(jq -er .smokeImage.reference "$candidate")
+          platform=$(jq -er .smokeImage.platform "$candidate")
+          executable="$RUNNER_TEMP/upstream/opencode"
+          expected=$(jq -er .tag "$candidate")
+          readelf -h -l -d -V "$executable" > "$RUNNER_TEMP/evidencia/elf.txt"
+          chmod 0500 "$executable"
+          docker pull --platform "$platform" "$image"
+          docker image inspect --format '{{.Architecture}} {{.Id}}' "$image" | tee "$RUNNER_TEMP/evidencia/image.txt"
+          runtime=(docker run --rm --pull never --platform "$platform" --network none --read-only
+            --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges
+            --tmpfs /tmp:rw,nosuid,nodev,size=128m --env HOME=/tmp
+            --mount "type=bind,source=$executable,target=/opencode,readonly" "$image")
+          version=$(timeout 30s "${runtime[@]}" /opencode --version)
+          printf '%s\n' "$version" | tee "$RUNNER_TEMP/evidencia/version.txt"
+          [[ $version == "opencode ${expected}" ]]
+          timeout 30s "${runtime[@]}" /opencode --help > "$RUNNER_TEMP/evidencia/help.txt"
+          test -s "$RUNNER_TEMP/evidencia/help.txt"
+      - name: Construir y comprobar el invitado OCI
+        shell: bash
+        run: |
+          bash tools/build-guest.sh "$RUNNER_TEMP/upstream/opencode" "$RUNNER_TEMP/evidencia/guest"
+      - name: Adjuntar invitado de laboratorio
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: guest-oci-arm64
+          path: |
+            ${{ runner.temp }}/evidencia/guest/guest.oci.tar
+            ${{ runner.temp }}/evidencia/guest/guest.oci.tar.sha256
+          if-no-files-found: error
+          retention-days: 7
+      - name: Adjuntar evidencia
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: linux-arm64
+          path: |
+            ${{ runner.temp }}/evidencia/
+            !${{ runner.temp }}/evidencia/guest/guest.oci.tar
+          if-no-files-found: warn
+          retention-days: 14

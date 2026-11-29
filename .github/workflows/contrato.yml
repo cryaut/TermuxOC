@@ -1,0 +1,69 @@
+name: Contrato de planificación
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  contrato:
+    name: Modelo en ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Ejecutar el modelo y guardar el reporte
+        shell: bash
+        run: |
+          node tests/run.mjs --json > contrato.json
+      - name: Adjuntar evidencia
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: contrato-${{ matrix.os }}
+          path: contrato.json
+          if-no-files-found: warn
+          retention-days: 14
+  bootstrap:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - name: Comprobar sintaxis y entrada pública
+        shell: bash
+        run: |
+          for script in install.sh install/platform.sh install/dependencies.sh install/local.sh install/registry.sh install/slot-verify.sh launcher/oc-termux launcher/workspace.sh tests/platform-batch.sh tests/android-lab.sh tests/android-opencode-edit.sh tests/dependencies.sh tests/local-install.sh tests/registry.sh tools/build-guest.sh; do
+            bash -n "$script"
+          done
+          sh -n guest/lab-entrypoint.sh
+          sh -n guest/supervised-env.sh
+          sh -n guest/provision.sh
+          sh -n guest/pkg-helper.sh
+          python3 -B -m unittest discover -s tests -p 'test_preview.py'
+          node --test --test-concurrency=1 tests/bootstrap.test.mjs tests/upstream.test.mjs tests/guest.test.mjs tests/manifest.test.mjs tests/lifecycle.test.mjs tests/proot-backend.test.mjs tests/https-source.test.mjs tests/supervised.test.mjs tests/local-install.test.mjs
+          bash tests/dependencies.sh
+          bash tests/registry.sh
+      - name: Ejecutar el contrato de plataforma
+        run: node tests/run.mjs --family platform --adapter tests/implementation-adapter.mjs --json > plataforma.json
+      - name: Adjuntar evidencia
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: plataforma
+          path: plataforma.json
+          if-no-files-found: warn
+          retention-days: 14

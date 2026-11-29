@@ -1,0 +1,12 @@
+{
+  "name": "python-pptx",
+  "version": "1.0.2",
+  "reason": "Debian 13 no empaqueta python-pptx. Es una rueda pura de Python, sin extension en C, y sus dependencias (Pillow, XlsxWriter, lxml, typing_extensions) salen de paquetes de Debian.",
+  "wheel": {
+    "name": "python_pptx-1.0.2-py3-none-any.whl",
+    "url": "https://files.pythonhosted.org/packages/d9/4f/00be2196329ebbff56ce564aa94efb0fbc828d00de250b1980de1a34ab49/python_pptx-1.0.2-py3-none-any.whl",
+    "bytes": 472788,
+    "sha256": "160838e0b8565a8b1f67947675886e9fea18aa5e795db7ae531606d68e785cba"
+  },
+  "requiresDist": ["Pillow>=3.3.2", "XlsxWriter>=0.5.7", "lxml>=3.1.0", "typing-extensions>=4.9.0"]
+}

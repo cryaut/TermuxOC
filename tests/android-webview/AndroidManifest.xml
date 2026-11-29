@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.termuxoc.countercheck">
+    <application android:label="Prueba TermuxOC" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <activity android:name=".CounterCheck" android:exported="true" />
+    </application>
+</manifest>
