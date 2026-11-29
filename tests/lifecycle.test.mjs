@@ -495,7 +495,8 @@ function openLab(context, { generation = 3, installed = true } = {}) {
       return 0;
     },
   };
-  const environment = { ...t.env, termux: tree.termux, backend, source: null };
+  // The public entry requires a configured source even when open uses an existing slot.
+  const environment = { ...t.env, termux: tree.termux, backend, source: { dir: t.base } };
   const project = (name, mode = 0o700) => {
     const path = join(tree.home, "projects", name);
     mkdirSync(path);

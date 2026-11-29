@@ -192,7 +192,7 @@ case $1 in
 esac
 exit 2
 STUB
-  chmod 755 "$bin/curl" "$bin/apt-get" "$bin/proot" "$bin/proot-distro"
+  chmod 755 "$bin/curl" "$bin/apt-get" "$bin/proot" "$bin/proot-distro" "$bin/termux-open"
 }
 
 new_phone() {

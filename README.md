@@ -35,6 +35,10 @@ En un [AVD desechable de Android Studio](evidencia/ANDROID-AVD.md), Termux F-Dro
 
 La instalación local incluye Python para generar PDF, PPTX, DOCX y XLSX. Usa `oc-termux export` para compartir un archivo, `oc-termux serve` para abrir la salida web en el navegador y `oc-termux pkg` para aprobar paquetes de Debian. [Guía del teléfono](docs/11-PRUEBA-EN-TELEFONO.md)
 
+## Actualizaciones desde GitHub
+
+`oc-termux update` acepta etiquetas `termuxoc-rN` firmadas con una clave Ed25519 fijada en el teléfono. Prepara y prueba un candidato sin reemplazar la instalación activa durante la prueba. `oc-termux rollback` puede restaurar la versión anterior. La primera publicación y la validación en un teléfono ARM64 están pendientes. [Activar el actualizador y firmar versiones](docs/13-FIRMAR-RELEASES.md) · [Reglas del repositorio](docs/12-PROTEGER-GITHUB.md)
+
 ## Entrega a tu agente
 
 1. Descomprime el ZIP en una carpeta de trabajo vacía y entrégale su contenido completo, incluida la carpeta `.github`.

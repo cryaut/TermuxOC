@@ -19,6 +19,8 @@ oc_local_here=$(CDPATH= cd -- "$oc_local_here" && pwd -P)
 oc_local_repo=$(CDPATH= cd -- "$oc_local_here/.." && pwd -P)
 # shellcheck source=install/dependencies.sh
 source "$oc_local_here/dependencies.sh"
+source "$oc_local_here/github-source.sh"
+source "$oc_local_here/github-update.sh"
 
 # Values mirror manifests/upstream-v2.4.2.json. tests/local-install.test.mjs compares them.
 oc_local_pins() {
@@ -293,8 +295,7 @@ oc_local_steps() {
   local archive=$oc_local_staging/opencode.tar.gz exe=$oc_local_staging/opencode
   local wheel_name=${oc_pin_pptx_url##*/}
   local wheel=$oc_local_staging/$wheel_name
-  local workspace=$oc_local_staging/smoke-workspace
-  local guest=$oc_local_repo/guest listing out index
+  local guest=$oc_local_repo/guest listing index
   local -a sources destinations
 
   oc_local_say "1/5 Descargando OpenCode $oc_pin_tag y la biblioteca de PowerPoint ..."
@@ -338,6 +339,12 @@ oc_local_steps() {
   }
 
   oc_local_say '4/5 Probando el contenedor con el usuario sin privilegios ...'
+  oc_local_smoke "$oc_pin_tag"
+}
+
+oc_local_smoke() {
+  local expected_tag=$1 workspace=$oc_local_staging/smoke-workspace
+  local pd=$oc_prefix/bin/proot-distro out
   mkdir -m 700 -- "$workspace" || return 15
   out=$("$pd" login --isolated --user oc-termux --bind "$workspace:/workspace" --work-dir /workspace \
     "$oc_pin_container" -- /usr/local/libexec/oc-termux-lab --self-test 2>&1) || {
@@ -350,7 +357,7 @@ oc_local_steps() {
     oc_local_err "OpenCode no arrancó: $out"
     return 15
   }
-  if ! grep -Fxq "opencode $oc_pin_tag" <<< "$out"; then
+  if ! grep -Fxq "opencode $expected_tag" <<< "$out"; then
     oc_local_err "Versión inesperada de OpenCode: $out"
     return 15
   fi
@@ -363,28 +370,34 @@ oc_local_steps() {
     oc_local_err "Prueba de Python inesperada: $out"
     return 15
   fi
-
-  oc_local_say '5/5 Dejando el comando oc-termux listo ...'
-  oc_local_commit || return 16
 }
 
-oc_local_commit() {
+oc_local_write_app() {
   local file
-  install -d -m 700 -- "$oc_local_app" "$oc_local_app/launcher" "$oc_local_app/install" "$oc_local_state" || return 1
+  install -d -m 700 -- "$oc_local_app" "$oc_local_app/launcher" "$oc_local_app/install" || return 1
   oc_local_created_app=1
-  for file in launcher/oc-termux launcher/workspace.sh install/platform.sh install/local.sh install/dependencies.sh; do
+  for file in launcher/oc-termux launcher/workspace.sh install/platform.sh install/local.sh \
+      install/dependencies.sh install/github-source.sh install/github-update.sh; do
     cp -- "$oc_local_repo/$file" "$oc_local_app/$file" || return 1
   done
   chmod 0600 -- "$oc_local_app/launcher/workspace.sh" "$oc_local_app/install/"*.sh || return 1
-  chmod 0700 -- "$oc_local_app/launcher/oc-termux" || return 1
+  chmod 0700 -- "$oc_local_app/launcher/oc-termux"
+}
+
+oc_local_write_entry() {
   {
     printf '%s\n' '#!/data/data/com.termux/files/usr/bin/bash'
     printf '%s\n' '# oc-termux-wrapper: gestionado por install.sh --local'
-    printf 'exec bash %q "$@"\n' "$oc_local_app/launcher/oc-termux"
+    printf 'root=%q\n' "$oc_local_root"
+    printf '%s\n' 'source "$root/app/install/github-update.sh" || exit 4'
+    printf '%s\n' 'oc_update_dispatch "$root" "$@"'
   } > "$oc_local_entry.new" || return 1
   chmod 0755 -- "$oc_local_entry.new" || { rm -f -- "$oc_local_entry.new"; return 1; }
   mv -- "$oc_local_entry.new" "$oc_local_entry" || { rm -f -- "$oc_local_entry.new"; return 1; }
   oc_local_created_entry=1
+}
+
+oc_local_write_receipt() {
   {
     printf 'tag=%s\n' "$oc_pin_tag"
     printf 'container=%s\n' "$oc_pin_container"
@@ -395,6 +408,11 @@ oc_local_commit() {
   } > "$oc_local_receipt.new" || return 1
   mv -- "$oc_local_receipt.new" "$oc_local_receipt" || { rm -f -- "$oc_local_receipt.new"; return 1; }
   chmod 0600 -- "$oc_local_receipt" || return 1
+}
+
+oc_local_commit() {
+  install -d -m 700 -- "$oc_local_state" || return 1
+  oc_local_write_app && oc_local_write_entry && oc_local_write_receipt
 }
 
 # Arguments: yes|no (assume consent). Needs oc_probe_platform to have run.
@@ -435,7 +453,12 @@ oc_local_install() {
   }
   oc_local_remove_tree "$oc_local_staging"
   install -d -m 700 -- "$oc_local_staging" || { trap - INT TERM HUP; oc_local_cleanup; oc_local_err 'No se pudo crear la carpeta temporal.'; return 16; }
-  oc_local_steps || rc=$?
+  if oc_local_steps; then
+    oc_local_say '5/5 Dejando el comando oc-termux listo ...'
+    oc_local_commit || rc=16
+  else
+    rc=$?
+  fi
   if (( rc != 0 )); then
     trap - INT TERM HUP
     oc_local_err "Instalación interrumpida (código $rc). Limpiando lo creado ..."
@@ -499,23 +522,65 @@ oc_local_open() {
     "$oc_pin_container" -- /usr/local/libexec/oc-termux-lab --open
 }
 
-# Reads the container name from the install receipt. Sets oc_pin_container.
-oc_local_load_receipt() {
-  local directory line container=
-  oc_local_pins
-  oc_local_paths
-  [[ -f $oc_local_receipt && ! -L $oc_local_receipt ]] || { oc_local_err 'No hay instalación local.'; return 4; }
+oc_local_validate_root() {
+  local directory
   for directory in "$oc_home/.local" "$oc_home/.local/share" "$oc_local_root"; do
     oc_workspace_directory "$directory" "$oc_prefix/bin/stat" || {
       oc_local_err 'Ruta de la instalación local inválida.'
       return 4
     }
   done
+}
+
+oc_local_use_release() {
+  local release=$1 releases=$oc_local_root/releases
+  oc_local_app=$oc_local_root/app
+  oc_local_receipt=$oc_local_root/local.receipt
+  oc_pin_container=oc-termux
+  if [[ $release == base ]]; then return 0; fi
+  [[ $release =~ ^r[1-9][0-9]{0,8}$ ]] || return 4
+  oc_workspace_directory "$releases" "$oc_prefix/bin/stat" &&
+    oc_workspace_directory "$releases/$release" "$oc_prefix/bin/stat" || return 4
+  oc_local_app=$releases/$release/app
+  oc_local_receipt=$releases/$release/local.receipt
+  oc_pin_container=oc-termux-$release
+}
+
+oc_local_read_receipt() {
+  local line container=
+  oc_receipt_tag=
+  [[ -f $oc_local_receipt && ! -L $oc_local_receipt ]] || { oc_local_err 'No hay instalación local.'; return 4; }
   while IFS= read -r line || [[ -n $line ]]; do
-    case $line in container=*) container=${line#container=} ;; esac
+    case $line in
+      container=*) container=${line#container=} ;;
+      tag=*) oc_receipt_tag=${line#tag=} ;;
+    esac
   done < "$oc_local_receipt"
-  [[ $container == "$oc_pin_container" ]] || { oc_local_err 'Recibo de instalación inválido.'; return 4; }
-  oc_local_container_exists || { oc_local_err "Falta el contenedor $container. Reinstala con: bash install.sh --local"; return 4; }
+  if [[ $container != "$oc_pin_container" || ! $oc_receipt_tag =~ ^v[0-9][A-Za-z0-9.-]*$ ]]; then
+    oc_local_err 'Recibo de instalación inválido.'
+    return 4
+  fi
+  if [[ ${1-} != allow-missing ]]; then
+    oc_local_container_exists || { oc_local_err "Falta el contenedor $container. Reinstala con: bash install.sh --local"; return 4; }
+  fi
+}
+
+# Choose the same slot as the stable launcher, even if an update commits during startup.
+oc_local_load_receipt() {
+  local release
+  oc_local_pins
+  oc_local_paths
+  oc_local_validate_root || return $?
+  oc_update_read_state "$oc_local_root" || return 4
+  release=$oc_update_current
+  case $oc_local_repo in
+    "$oc_local_root/app") release=base ;;
+    "$oc_local_root/releases/"*/app)
+      release=${oc_local_repo#"$oc_local_root/releases/"}
+      release=${release%/app}
+      ;;
+  esac
+  oc_local_use_release "$release" && oc_local_read_receipt
 }
 
 # Resolves a project name to its validated private folder. Sets oc_lp_workspace.
@@ -625,26 +690,46 @@ oc_local_pkg() {
 }
 
 # Removes the container, the command and the app copy. Projects and per-project state stay.
-oc_local_uninstall() {
-  local container= line
+oc_local_uninstall() (
+  local path release
+  local -a releases=()
   oc_local_pins
   oc_local_paths
-  while IFS= read -r line || [[ -n $line ]]; do
-    case $line in container=*) container=${line#container=} ;; esac
-  done < "$oc_local_receipt"
-  [[ $container =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || { oc_local_err 'Recibo de instalación inválido.'; return 4; }
-  oc_pin_container=$container
-  if oc_local_container_exists; then
-    "$oc_prefix/bin/proot-distro" remove --quiet "$container" || {
-      oc_local_err "No se pudo quitar el contenedor $container. No se cambió nada más."
-      return 4
-    }
+  oc_local_validate_root || return $?
+  if [[ -e $oc_local_root/github.lock || -L $oc_local_root/github.lock || -e $oc_local_root/github-active ]]; then
+    oc_update_lock || return $?
   fi
+  oc_update_read_state "$oc_local_root" || return 4
+  if [[ -e $oc_local_root/releases || -L $oc_local_root/releases ]]; then
+    oc_workspace_directory "$oc_local_root/releases" "$oc_prefix/bin/stat" || return 4
+    for path in "$oc_local_root/releases"/r*; do
+      [[ -e $path || -L $path ]] || continue
+      release=${path##*/}
+      oc_local_use_release "$release" && oc_local_read_receipt allow-missing || return 4
+      releases+=("$release")
+    done
+  fi
+  oc_local_use_release base && oc_local_read_receipt allow-missing || return 4
+  if [[ -e $oc_local_root/github-active ]]; then
+    oc_update_write_state base none "$oc_update_highest" || return 16
+  fi
+  for release in "${releases[@]}" base; do
+    oc_local_use_release "$release" || return $?
+    if oc_local_container_exists; then
+      "$oc_prefix/bin/proot-distro" remove --quiet "$oc_pin_container" || {
+        oc_local_err "No se pudo quitar el contenedor $oc_pin_container."
+        return 4
+      }
+    fi
+    if [[ $release != base ]]; then
+      oc_local_remove_tree "$oc_local_root/releases/$release" || return 16
+    fi
+  done
   if [[ -e $oc_local_entry ]] && grep -q '^# oc-termux-wrapper' "$oc_local_entry" 2>/dev/null; then
     rm -f -- "$oc_local_entry"
   fi
   oc_local_remove_tree "$oc_local_app"
-  rm -f -- "$oc_local_receipt" "$oc_local_marker"
+  rm -f -- "$oc_local_receipt" "$oc_local_marker" "$oc_local_root/github-token"
   oc_local_say 'Desinstalado. Se conservan tus proyectos (~/projects) y el estado de OpenCode.'
   oc_local_say "Para borrar también el estado: rm -rf $oc_local_state"
-}
+)
